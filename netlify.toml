@@ -1,0 +1,12 @@
+[build]
+  command = "python -m pip install -r requirements.txt && python scripts/prepare_netlify.py"
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  python_version = "3.11"
+
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/:splat"
+  status = 200

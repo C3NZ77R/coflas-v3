@@ -1,0 +1,555 @@
+COFLAS PRO v3.0
+Documentacion operativa del proyecto
+
+1. RESUMEN
+
+COFLAS PRO es un script de terminal para analizar partidos de tenis y generar:
+
+- Prediccion de ganador probable.
+- Prediccion Over/Under 8.5 juegos en el primer set.
+- Salida visual en terminal.
+- Exportacion a JSON y CSV.
+
+El proyecto tiene dos fuentes de datos principales:
+
+- Modo "odds": usa The Odds API y trabaja con cuotas reales.
+- Modo "sofa": usa SofaScore publico y trabaja sin cuotas, con heuristicas.
+
+Actualmente el modo que mas cobertura ofrece es "sofa".
+
+
+2. ESTRUCTURA DEL PROYECTO
+
+Archivos principales:
+
+- coflas.py
+  Script principal. Contiene CLI, cliente HTTP, recoleccion, prediccion, UI y exportes.
+
+- requirements.txt
+  Dependencias del proyecto.
+
+- .env
+  Variables de entorno locales. Se usa sobre todo para ODDS_API_KEY si se quiere el modo "odds".
+
+- .coflas_sofa_cache.json
+  Cache local del historial de jugadores en modo SofaScore. Se crea automaticamente.
+
+- out.json / out.csv / sofa_top.json / sofa_top_v2.json
+  Ejemplos de exportes generados durante ejecuciones previas.
+
+
+3. DEPENDENCIAS
+
+Instalacion minima:
+
+  pip install -r requirements.txt
+
+Contenido actual de requirements.txt:
+
+- requests>=2.28.0
+- python-dotenv>=1.0.0
+
+Nota:
+- Si quieres soporte completo de zonas horarias por nombre, instala tambien:
+
+  pip install tzdata
+
+Si no esta disponible, el script usa fallback UTC-5 para America/Bogota.
+
+
+4. VARIABLES DE ENTORNO
+
+Variables relevantes:
+
+- ODDS_API_KEY
+  Necesaria para usar el modo "odds".
+
+- COFLAS_MAX_WORKERS
+  Hilos paralelos por defecto.
+
+- COFLAS_TIMEOUT
+  Timeout por request.
+
+- COFLAS_TZ
+  Zona horaria por defecto. El proyecto usa America/Bogota.
+
+- COFLAS_REGIONS
+  Regiones por defecto para cuotas en The Odds API.
+
+- COFLAS_SOFA_DAYS
+  Dias por defecto hacia adelante para SofaScore.
+
+- COFLAS_SOFA_CACHE_TTL_HOURS
+  Tiempo de vida del cache de historial SofaScore.
+
+- COFLAS_SOFA_CACHE_FILE
+  Ruta del archivo cache de SofaScore.
+
+Variables SofaScore / RapidAPI presentes en el codigo:
+
+- SOFA_BASE
+- SOFA_KEY
+- SOFA_HOST
+
+Hasta ahora se usaba la API pública de SofaScore y no se necesitaban llaves adicionales, pero en despliegues donde la ruta pública responde `403` (challenge) la app ahora puede caer sobre la versión de RapidAPI. Si eso ocurre, define `SOFA_KEY` (y opcionalmente `SOFA_HOST`/`SOFA_BASE`) en el entorno target; cuando la consulta pública falla, el backend intentará la llamada autenticada a RapidAPI para recuperar los partidos.
+
+
+5. COMO FUNCIONA EL PROYECTO
+
+5.1 Modo odds
+
+Fuente:
+- The Odds API
+
+Objetivo:
+- Analizar partidos con cuotas reales H2H.
+
+Proceso:
+- Descarga deportes/torneos de tenis.
+- Descarga cuotas por torneo.
+- Elige la mejor cuota disponible por jugador entre bookies.
+- Quita el vig.
+- Estima:
+  - ganador del set 1
+  - Over/Under 8.5 del set 1
+- Clasifica la senal:
+  - TOP
+  - BUENA
+  - POSIBLE
+  - NEUTRO
+  - RIESGO
+
+Limitacion actual:
+- La cobertura depende totalmente de lo que The Odds API entregue a tu clave.
+- En tus pruebas recientes, normalmente solo devolvio Charleston.
+
+
+5.2 Modo sofa
+
+Fuente:
+- SofaScore publico
+
+Objetivo:
+- Cubrir muchos mas partidos futuros y en vivo, incluso cuando no hay cuotas.
+
+Proceso:
+- Descarga partidos live de tenis.
+- Descarga partidos programados por fecha.
+- Filtra por estados utiles:
+  - notstarted
+  - inprogress
+- Excluye dobles por defecto.
+- Carga historial reciente por jugador/equipo.
+- Usa heuristicas con:
+  - ranking
+  - forma reciente
+  - superficie
+  - situacion live del marcador
+  - promedio historico de juegos del primer set
+- Genera:
+  - ganador probable
+  - Over/Under 8.5 del primer set
+  - nivel de confianza
+
+Fortaleza:
+- Mucha mas cobertura que el modo odds.
+
+Limitacion:
+- No usa cuotas reales, por lo tanto la prediccion es heuristica.
+
+
+6. COMANDOS PRINCIPALES
+
+6.1 Ejecucion basica
+
+Analisis normal con The Odds API:
+
+  python coflas.py
+
+Analisis explicito en modo odds:
+
+  python coflas.py --provider odds
+
+Analisis en modo SofaScore:
+
+  python coflas.py --provider sofa
+
+Atajo para SofaScore:
+
+  python coflas.py --sofa
+
+
+6.2 Ejecucion periodica
+
+Repetir cada 30 minutos:
+
+  python coflas.py --loop 30
+
+Ejemplo con SofaScore:
+
+  python coflas.py --sofa --loop 15
+
+
+6.3 Filtrado de picks
+
+Mostrar solo TOP y BUENA:
+
+  python coflas.py --top
+
+Buscar un jugador por nombre o apellido:
+
+  python coflas.py --buscar navone
+
+Alias:
+
+  python coflas.py --player navone
+
+La busqueda:
+- No distingue mayusculas/minusculas.
+- Tolera nombres sin tildes.
+- Funciona en ambos modos.
+
+Ejemplos:
+
+  python coflas.py --sofa --buscar navone
+  python coflas.py --provider odds --buscar kalinskaya
+  python coflas.py --sofa --top --buscar molcan
+
+
+7. REFERENCIA DE TODOS LOS COMANDOS
+
+7.1 Comandos generales
+
+- -h, --help
+  Muestra la ayuda tecnica de argparse.
+
+- --ayuda
+  Muestra la ayuda corta del script definida en el docstring superior.
+
+- --provider {odds,sofa}
+  Selecciona la fuente de datos.
+
+- --sofa
+  Atajo para --provider sofa.
+
+- --loop N
+  Repite la ejecucion cada N minutos.
+
+- --top
+  Filtra la salida para mostrar solo TOP y BUENA.
+
+- --buscar TEXTO
+  Filtra los partidos cuyo jugador A o jugador B coincidan con el texto.
+
+- --player TEXTO
+  Alias de --buscar.
+
+- --max-workers N
+  Define cuantos hilos paralelos usar.
+
+- --timeout N
+  Timeout por request en segundos.
+
+- --api-base URL
+  Permite sobreescribir la base URL principal del proveedor de cuotas.
+
+- --tz ZONA
+  Define la zona horaria de salida.
+  Ejemplo:
+    --tz America/Bogota
+    --tz UTC
+
+- --json-out RUTA
+  Exporta resultados en JSON.
+
+- --csv-out RUTA
+  Exporta resultados en CSV.
+
+- --no-color
+  Desactiva colores ANSI.
+
+- --width N
+  Ajusta ancho de la caja de salida.
+
+- --debug
+  Activa logs debug.
+
+
+7.2 Comandos del modo odds
+
+Estos flags tienen sentido cuando usas:
+
+  python coflas.py --provider odds
+
+- --include-inactive
+  Incluye torneos marcados como inactivos o futuros por la API.
+
+- --force-all-tennis
+  Intenta incluir cualquier deporte cuyo titulo contenga "tennis".
+
+- --regions LISTA
+  Define regiones para pedir cuotas.
+  Ejemplo:
+    --regions us,eu,uk,au
+
+- --scan-upcoming
+  Usa el endpoint upcoming del proveedor de cuotas para intentar capturar mas partidos.
+
+Notas:
+- Este modo necesita ODDS_API_KEY.
+- La cobertura real depende de tu plan y de los mercados disponibles.
+
+Ejemplos:
+
+  python coflas.py --provider odds --top
+  python coflas.py --provider odds --include-inactive --force-all-tennis
+  python coflas.py --provider odds --scan-upcoming
+  python coflas.py --provider odds --buscar bencic --json-out odds_bencic.json
+
+
+7.3 Comandos del modo sofa
+
+Estos flags tienen sentido cuando usas:
+
+  python coflas.py --sofa
+
+- --sofa-days N
+  Cuantos dias hacia adelante consultar, incluyendo hoy.
+  Ejemplo:
+    --sofa-days 0
+    --sofa-days 1
+    --sofa-days 2
+
+- --sofa-no-live
+  Excluye partidos live.
+
+- --sofa-include-doubles
+  Incluye partidos de dobles.
+  Por defecto el modo sofa los excluye.
+
+- --sofa-include-finished
+  Incluye partidos finalizados.
+  Normalmente no hace falta para uso operativo.
+
+- --sofa-no-history
+  Modo rapido. No carga historial de jugadores.
+  Es mucho mas veloz, pero menos preciso.
+
+- --sofa-no-cache
+  No lee ni escribe el cache local de historial.
+
+- --sofa-cache-ttl-hours N
+  Horas de validez del cache local.
+
+- --sofa-cache-file RUTA
+  Define la ruta del cache local.
+
+Ejemplos:
+
+  python coflas.py --sofa
+  python coflas.py --sofa --sofa-days 1
+  python coflas.py --sofa --sofa-days 0 --sofa-no-history
+  python coflas.py --sofa --sofa-days 1 --top
+  python coflas.py --sofa --sofa-days 1 --buscar navone
+  python coflas.py --sofa --sofa-days 1 --json-out sofa.json --csv-out sofa.csv
+  python coflas.py --sofa --sofa-days 1 --sofa-include-doubles
+  python coflas.py --sofa --sofa-days 1 --sofa-no-cache
+
+
+8. COMANDOS RECOMENDADOS SEGUN EL CASO
+
+8.1 Ver mucha cobertura de tenis futuro y live
+
+  python coflas.py --sofa --sofa-days 1
+
+8.2 Ver solo picks fuertes
+
+  python coflas.py --sofa --sofa-days 1 --top
+
+8.3 Buscar un jugador especifico
+
+  python coflas.py --sofa --sofa-days 1 --buscar navone
+
+8.4 Modo rapido para revisar live
+
+  python coflas.py --sofa --sofa-days 0 --top --sofa-no-history
+
+8.5 Exportar resultados
+
+  python coflas.py --sofa --sofa-days 1 --json-out salida.json --csv-out salida.csv
+
+8.6 Seguir el sistema automaticamente
+
+  python coflas.py --sofa --sofa-days 1 --top --loop 15
+
+8.7 Revisar la API de cuotas aunque tenga poca cobertura
+
+  python coflas.py --provider odds --top
+
+
+9. SALIDA EN TERMINAL
+
+Campos mas importantes:
+
+- torneo
+- jugador_a
+- jugador_b
+- rank_a / rank_b
+- fecha
+- hora
+- status
+- ganador probable
+- probabilidad del ganador
+- prediccion Over/Under 8.5
+- probabilidad del Over/Under
+- nivel de senal
+
+En modo sofa tambien pueden aparecer:
+
+- Hist X-Y
+  Historial reciente resumido.
+
+- Conf NN%
+  Confiabilidad de la prediccion heuristica.
+
+- LIVE ...
+  Informacion del marcador actual cuando el partido esta en juego.
+
+
+10. EXPORTES JSON Y CSV
+
+Ambos modos pueden exportar.
+
+Ejemplos:
+
+  python coflas.py --sofa --json-out sofa.json
+  python coflas.py --sofa --csv-out sofa.csv
+  python coflas.py --provider odds --json-out odds.json --csv-out odds.csv
+
+JSON:
+- Facil para automatizacion y scripts.
+
+CSV:
+- Facil para abrir en Excel, LibreOffice o Google Sheets.
+
+
+11. CACHE DEL MODO SOFA
+
+Archivo por defecto:
+
+  .coflas_sofa_cache.json
+
+Funcion:
+- Guarda resumen historico por jugador y superficie.
+- Acelera mucho ejecuciones repetidas.
+
+Comportamiento:
+- Primera corrida puede tardar mas.
+- Siguientes corridas suelen ser mucho mas rapidas.
+
+Para desactivarlo:
+
+  python coflas.py --sofa --sofa-no-cache
+
+Para cambiar duracion:
+
+  python coflas.py --sofa --sofa-cache-ttl-hours 6
+
+
+12. DIFERENCIAS ENTRE MODO ODDS Y MODO SOFA
+
+Modo odds:
+- Usa cuotas reales.
+- Mejor cuando la API tiene mercados abiertos.
+- Cobertura limitada por tu proveedor/plan.
+
+Modo sofa:
+- No necesita cuotas.
+- Cobertura mucho mayor de tenis futuro y live.
+- La prediccion es heuristica.
+- Ideal para exploracion amplia.
+
+
+13. LIMITACIONES ACTUALES
+
+- The Odds API puede devolver muy pocos torneos segun la clave.
+- SofaScore es una fuente publica no oficial; puede cambiar.
+- El modo sofa no calcula EV real de apuesta porque no usa cuotas.
+- La confianza del modo sofa es una aproximacion heuristica, no una garantia.
+- Si falta tzdata, la zona America/Bogota se resuelve con UTC-5 fijo.
+
+
+14. RESOLUCION DE PROBLEMAS
+
+Problema:
+- "Falta la API Key"
+Solucion:
+- Configura ODDS_API_KEY en .env si quieres usar modo odds.
+
+Problema:
+- Pocos partidos en modo odds
+Solucion:
+- Usa --sofa o revisa cobertura de tu plan The Odds API.
+
+Problema:
+- Muy lenta la primera corrida de sofa
+Solucion:
+- Es normal si esta cargando historial. Luego usa cache local.
+
+Problema:
+- No encuentra un jugador
+Solucion:
+- Prueba con apellido parcial y sin tildes.
+  Ejemplo:
+    molcan
+    navone
+    kalinskaya
+
+Problema:
+- Horas en UTC
+Solucion:
+- Instala tzdata o usa el fallback actual de UTC-5 para Bogota.
+
+
+15. FLUJO RECOMENDADO DE USO
+
+Para uso diario:
+
+1. Ejecuta:
+   python coflas.py --sofa --sofa-days 1 --top
+
+2. Si buscas un jugador:
+   python coflas.py --sofa --sofa-days 1 --buscar apellido
+
+3. Si quieres exportar:
+   python coflas.py --sofa --sofa-days 1 --json-out salida.json
+
+4. Si quieres seguimiento continuo:
+   python coflas.py --sofa --sofa-days 1 --top --loop 15
+
+
+16. COMANDOS DE REFERENCIA RAPIDA
+
+Cobertura amplia:
+  python coflas.py --sofa --sofa-days 1
+
+Solo picks fuertes:
+  python coflas.py --sofa --sofa-days 1 --top
+
+Buscar jugador:
+  python coflas.py --sofa --buscar navone
+
+Modo rapido:
+  python coflas.py --sofa --sofa-days 0 --sofa-no-history
+
+Exportar:
+  python coflas.py --sofa --json-out salida.json --csv-out salida.csv
+
+Loop:
+  python coflas.py --sofa --top --loop 15
+
+Modo odds:
+  python coflas.py --provider odds --top
+
+
+Fin de la documentacion.

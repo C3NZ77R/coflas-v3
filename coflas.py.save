@@ -1,0 +1,656 @@
+#!/usr/bin/env python3
+"""
+╔══════════════════════════════════════════════════╗
+║         COFLAS PRO  v3.0  —  Terminal            ║
+║  Over/Under 8.5 · Ganador Set 1 · Todos los      ║
+║  torneos de tenis ATP · WTA · Challenger · ITF   ║
+╚══════════════════════════════════════════════════╝
+
+Uso:
+  python coflas.py              → análisis completo
+  python coflas.py --loop 30   → repetir cada 30 min
+  python coflas.py --top        → solo TOP PICKS
+  python coflas.py --ayuda      → este mensaje
+"""
+
+import os, sys, time, argparse, threading
+from datetime import datetime, timezone, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+try:
+    import requests
+except ImportError:
+    print("Ejecuta: pip install requests python-dotenv")
+    sys.exit(1)
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+# ══════════════════════════════════════════════════
+#  CONFIGURACIÓN
+# ══════════════════════════════════════════════════
+
+API_KEY          = os.getenv("ODDS_API_KEY", "")
+API_BASE         = "https://api.the-odds-api.com/v4"
+MAX_WORKERS      = 6          # peticiones paralelas
+REQUEST_TIMEOUT  = 12         # segundos por petición
+COL_TZ           = timezone(timedelta(hours=-5))
+
+TENNIS_KEYWORDS  = ["tennis", "atp", "wta", "challenger", "itf"]
+
+# Probabilidad base Over 8.5 por superficie
+BASE_OVER = {"hard": 0.60, "clay": 0.58, "grass": 0.52, "indoor": 0.61}
+
+# Factor de ajuste por superficie
+SURF_FACTOR = {"hard": 1.00, "clay": 0.96, "grass": 0.86, "indoor": 1.02}
+
+# Keywords para inferir superficie desde el nombre del torneo
+SURF_MAP = {
+    "clay":   ["clay","roland garros","french open","madrid","rome","monte carlo",
+               "monte-carlo","barcelona","hamburg","buenos aires","rio","bogota",
+               "marrakech","munich","estoril","geneva","lyon","umag","kitzbuhel",
+               "bucharest","gstaad","bastad","nordea","internazionali"],
+    "grass":  ["grass","wimbledon","queens","halle","hertogenbosch","nottingham",
+               "newport","stuttgart","eastbourne","birmingham","mallorca","libema"],
+    "indoor": ["indoor","paris","rotterdam","vienna","basel","marseille","sofia",
+               "metz","antwerp","stockholm","st. petersburg","open 13","moselle",
+               "erste bank","swiss indoors","bnp paribas masters"],
+}
+
+# ══════════════════════════════════════════════════
+#  COLORES ANSI
+# ══════════════════════════════════════════════════
+
+class C:
+    RST  = "\033[0m"
+    BOLD = "\033[1m"
+    DIM  = "\033[2m"
+
+    BLK  = "\033[30m"
+    RED  = "\033[31m"
+    GRN  = "\033[32m"
+    YLW  = "\033[33m"
+    BLU  = "\033[34m"
+    MAG  = "\033[35m"
+    CYN  = "\033[36m"
+    WHT  = "\033[37m"
+
+    BRED = "\033[91m"
+    BGRN = "\033[92m"
+    BYLW = "\033[93m"
+    BBLU = "\033[94m"
+    BMAG = "\033[95m"
+    BCYN = "\033[96m"
+    BWHT = "\033[97m"
+
+    # Fondo
+    BG_BLK  = "\033[40m"
+    BG_RED  = "\033[41m"
+    BG_GRN  = "\033[42m"
+    BG_YLW  = "\033[43m"
+
+def bold(s):  return f"{C.BOLD}{s}{C.RST}"
+def dim(s):   return f"{C.DIM}{s}{C.RST}"
+def red(s):   return f"{C.BRED}{s}{C.RST}"
+def grn(s):   return f"{C.BGRN}{s}{C.RST}"
+def ylw(s):   return f"{C.BYLW}{s}{C.RST}"
+def cyn(s):   return f"{C.BCYN}{s}{C.RST}"
+def mag(s):   return f"{C.BMAG}{s}{C.RST}"
+def wht(s):   return f"{C.BWHT}{s}{C.RST}"
+def blu(s):   return f"{C.BBLU}{s}{C.RST}"
+
+NIVEL_COLOR = {
+    "TOP":     lambda s: f"{C.BOLD}{C.BRED}{s}{C.RST}",
+    "BUENA":   lambda s: f"{C.BGRN}{s}{C.RST}",
+    "POSIBLE": lambda s: f"{C.BYLW}{s}{C.RST}",
+    "NEUTRO":  lambda s: f"{C.DIM}{s}{C.RST}",
+    "RIESGO":  lambda s: f"{C.DIM}{C.RED}{s}{C.RST}",
+}
+
+SURF_COLOR = {
+    "hard":   blu,
+    "clay":   ylw,
+    "grass":  grn,
+    "indoor": mag,
+}
+
+# ══════════════════════════════════════════════════
+#  HELPERS
+# ══════════════════════════════════════════════════
+
+def col_time(iso: str) -> tuple[str, str]:
+    """Convierte ISO UTC → fecha y hora Colombia."""
+    try:
+        dt  = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(COL_TZ)
+        dias = ["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"]
+        mes  = ["Ene","Feb","Mar","Abr","May","Jun",
+                "Jul","Ago","Sep","Oct","Nov","Dic"]
+        h    = dt.hour % 12 or 12
+        ampm = "PM" if dt.hour >= 12 else "AM"
+        return (
+            f"{dias[dt.weekday()]} {dt.day} {mes[dt.month-1]}",
+            f"{h:02d}:{dt.minute:02d} {ampm}"
+        )
+    except Exception:
+        return "—", "—"
+
+def infer_surface(key: str, title: str) -> str:
+    text = f"{key} {title}".lower()
+    for surf, kws in SURF_MAP.items():
+        if any(k in text for k in kws):
+            return surf
+    return "hard"
+
+def remove_vig(ca: float, cb: float) -> tuple[float, float]:
+    """Elimina el margen de la casa. Retorna probabilidades limpias."""
+    pa, pb = 1/ca, 1/cb
+    t = pa + pb
+    return pa/t, pb/t
+
+def bar(value: float, width: int = 20) -> str:
+    """Barra de progreso ASCII."""
+    filled = round(value / 100 * width)
+    filled = max(0, min(width, filled))
+    empty  = width - filled
+    color  = C.BGRN if value >= 75 else (C.BYLW if value >= 55 else C.BRED)
+    return f"{color}{'█' * filled}{C.DIM}{'░' * empty}{C.RST}"
+
+def ev_str(ev: float) -> str:
+    sign = "+" if ev >= 0 else ""
+    s    = f"{sign}{ev:.1f}%"
+    if ev >= 8:  return bold(red(s))
+    if ev >= 3:  return grn(s)
+    if ev >= 0:  return ylw(s)
+    return dim(s)
+
+def tw(s: str, width: int) -> str:
+    """Trunca/rellena string ignorando códigos ANSI."""
+    clean = ""
+    in_esc = False
+    for ch in s:
+        if ch == "\033": in_esc = True
+        if not in_esc:   clean += ch
+        if in_esc and ch == "m": in_esc = False
+    pad = max(0, width - len(clean))
+    return s + " " * pad
+
+# ══════════════════════════════════════════════════
+#  API CLIENT
+# ══════════════════════════════════════════════════
+
+class API:
+    def __init__(self):
+        self.session  = requests.Session()
+        self.session.headers["Accept"] = "application/json"
+        self._lock    = threading.Lock()
+        self.used     = 0
+        self.remaining = 0
+
+    def _get(self, endpoint: str, params: dict = None) -> list | dict | None:
+        params = params or {}
+        params["apiKey"] = API_KEY
+        try:
+            r = self.session.get(
+                f"{API_BASE}/{endpoint}",
+                params=params,
+                timeout=REQUEST_TIMEOUT
+            )
+            with self._lock:
+                try:
+                    self.used      = int(r.headers.get("x-requests-used", 0))
+                    self.remaining = int(r.headers.get("x-requests-remaining", 0))
+                except Exception:
+                    pass
+
+            if r.status_code == 200:   return r.json()
+            if r.status_code == 401:
+                print(red("❌ API Key inválida. Verifica tu .env"))
+                sys.exit(1)
+            if r.status_code == 422:   return None  # mercado inválido, ignorar
+            return None
+        except requests.exceptions.Timeout:
+            return None
+        except Exception:
+            return None
+
+    def tennis_sports(self) -> list[dict]:
+        data = self._get("sports") or []
+        return [s for s in data
+                if s.get("active")
+                and any(k in s.get("key","").lower() for k in TENNIS_KEYWORDS)]
+
+    def odds(self, sport_key: str) -> list[dict]:
+        return self._get(
+            f"sports/{sport_key}/odds",
+            params={"regions":"us,eu,uk,au","markets":"h2h",
+                    "oddsFormat":"decimal","dateFormat":"iso"}
+        ) or []
+
+# ══════════════════════════════════════════════════
+#  MODELOS DE PREDICCIÓN
+# ══════════════════════════════════════════════════
+
+def modelo_over_under(pa: float, pb: float, surf: str, n_books: int) -> dict:
+    """
+    Predice Over/Under 8.5 juegos en el primer set.
+    pa, pb: probabilidades limpias (sin vig) del ganador del partido.
+    """
+    paridad  = round(100 * min(pa, pb) / max(pa, pb), 1)
+    base     = BASE_OVER.get(surf, 0.58)
+    f_par    = 0.70 + (paridad / 100) * 0.45
+    f_surf   = SURF_FACTOR.get(surf, 0.98)
+    f_liq    = 1.0 + min(n_books - 1, 9) * 0.002
+
+    prob_over = max(0.30, min(0.82, base * f_par * f_surf * f_liq))
+
+    # Cuota sintética del mercado Over 8.5
+    prob_mkt  = max(0.35, min(0.75, base * (0.90 + paridad / 1000)))
+    cuota_syn = 1 / prob_mkt
+    ev        = prob_over * (cuota_syn - 1) - (1 - prob_over)
+
+    return {
+        "paridad":    paridad,
+        "prob_over":  round(prob_over * 100, 1),
+        "ev_over":    round(ev * 100, 1),
+        "pred":       "OVER" if prob_over >= 0.52 else "UNDER",
+        "confianza":  abs(prob_over - 0.50) * 200,   # 0-100
+    }
+
+def modelo_ganador_set1(pa: float, pb: float, surf: str) -> dict:
+    """
+    Predice el ganador del primer set.
+    Los sets tienen más varianza que el partido completo:
+    comprimimos probabilidades un 12% hacia el 50%.
+    También ajustamos por superficie (ventaja de saque).
+    """
+    COMPRESSION = 0.88
+    surf_serve_bonus = {"grass": 0.03, "indoor": 0.015, "hard": 0, "clay": -0.01}
+    bonus = surf_serve_bonus.get(surf, 0)
+
+    # Favorito gana set1 con probabilidad ligeramente menor que el partido
+    p_fav_set1  = 0.50 + (max(pa, pb) - 0.50) * COMPRESSION
+    p_fav_set1  = max(0.50, min(0.85, p_fav_set1 + bonus))
+    p_und_set1  = 1 - p_fav_set1
+
+    if pa >= pb:
+        pa_s1, pb_s1 = p_fav_set1, p_und_set1
+    else:
+        pa_s1, pb_s1 = p_und_set1, p_fav_set1
+
+    # EV para apostar al favorito del set
+    # Cuota justa del set (ligeramente más alta que h2h)
+    cuota_fav_set = 1 / p_fav_set1 * 1.06   # casa cobra ~6% margen
+    ev_fav = p_fav_set1 * (cuota_fav_set - 1) - (1 - p_fav_set1)
+
+    return {
+        "prob_a": round(pa_s1 * 100, 1),
+        "prob_b": round(pb_s1 * 100, 1),
+        "fav":    "A" if pa_s1 >= pb_s1 else "B",
+        "ev_fav": round(ev_fav * 100, 1),
+    }
+
+def nivel_señal(ev_over: float, paridad: float) -> str:
+    if ev_over >= 8  and paridad >= 85: return "TOP"
+    if ev_over >= 3  and paridad >= 68: return "BUENA"
+    if ev_over >= 0  and paridad >= 55: return "POSIBLE"
+    if paridad < 38:                    return "RIESGO"
+    return "NEUTRO"
+
+# ══════════════════════════════════════════════════
+#  RECOLECCIÓN PARALELA
+# ══════════════════════════════════════════════════
+
+def fetch_tournament(api: API, sport: dict) -> list[dict]:
+    """Descarga y procesa un torneo. Ejecutado en threads."""
+    events = api.odds(sport["key"])
+    rows   = []
+    seen   = set()
+
+    for ev in events:
+        eid = ev.get("id","")
+        if eid in seen: continue
+        seen.add(eid)
+
+        books = ev.get("bookmakers", [])
+        if not books: continue
+
+        # Best line entre todas las casas
+        best = {}
+        for bm in books:
+            for mkt in bm.get("markets", []):
+                if mkt.get("key") != "h2h": continue
+                for oc in mkt.get("outcomes", []):
+                    nm, pr = oc.get("name",""), oc.get("price", 0)
+                    if pr > best.get(nm, 0):
+                        best[nm] = pr
+
+        home = ev.get("home_team","")
+        away = ev.get("away_team","")
+        if home not in best or away not in best: continue
+
+        ca, cb = best[home], best[away]
+        surf   = infer_surface(sport["key"], sport.get("title",""))
+        pa, pb = remove_vig(ca, cb)
+        n_b    = len(books)
+        fecha, hora = col_time(ev.get("commence_time",""))
+
+        ou   = modelo_over_under(pa, pb, surf, n_b)
+        g1   = modelo_ganador_set1(pa, pb, surf)
+        niv  = nivel_señal(ou["ev_over"], ou["paridad"])
+
+        rows.append({
+            "torneo":    sport.get("title", sport["key"]),
+            "jugador_a": home,
+            "jugador_b": away,
+            "cuota_a":   round(ca, 2),
+            "cuota_b":   round(cb, 2),
+            "prob_a":    round(pa * 100, 1),
+            "prob_b":    round(pb, 1) * 100,   # se recalcula abajo
+            "superficie":surf,
+            "casas":     n_b,
+            "fecha":     fecha,
+            "hora":      hora,
+            "timestamp": ev.get("commence_time",""),
+            # Over/Under
+            "paridad":   ou["paridad"],
+            "prob_over": ou["prob_over"],
+            "ev_over":   ou["ev_over"],
+            "pred_ou":   ou["pred"],
+            # Ganador set 1
+            "prob_a_s1": g1["prob_a"],
+            "prob_b_s1": g1["prob_b"],
+            "fav_s1":    home if g1["fav"] == "A" else away,
+            "ev_fav_s1": g1["ev_fav"],
+            # Nivel
+            "nivel":     niv,
+        })
+    return rows
+
+def recolectar(api: API, solo_top: bool = False) -> list[dict]:
+    """Recolecta todos los torneos en paralelo."""
+    sports = api.tennis_sports()
+    if not sports:
+        return []
+
+    all_matches = []
+    lock = threading.Lock()
+
+    def worker(sport):
+        rows = fetch_tournament(api, sport)
+        with lock:
+            all_matches.extend(rows)
+
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futures = {pool.submit(worker, s): s for s in sports}
+        for f in as_completed(futures):
+            pass   # los resultados ya se agregan en worker
+
+    # Ordenar: nivel → ev → hora
+    orden = {"TOP":0,"BUENA":1,"POSIBLE":2,"NEUTRO":3,"RIESGO":4}
+    all_matches.sort(key=lambda m: (
+        orden.get(m["nivel"], 3),
+        -m["ev_over"],
+        m["timestamp"],
+    ))
+
+    if solo_top:
+        all_matches = [m for m in all_matches if m["nivel"] in ("TOP","BUENA")]
+
+    return all_matches
+
+# ══════════════════════════════════════════════════
+#  TERMINAL UI
+# ══════════════════════════════════════════════════
+
+W = 58   # ancho de caja
+
+def line(ch="─"): return ch * W
+
+def box_top():    print(f"┌{line()}┐")
+def box_bot():    print(f"└{line()}┘")
+def box_div():    print(f"├{line()}┤")
+def box_row(s):
+    print(f"│ {tw(s, W-2)} │")
+
+def print_banner():
+    print()
+    print(f"┌{line('═')}┐")
+    t1 = bold(wht("COFLAS PRO")) + "  " + dim("v3.0")
+    t2 = dim("Over/Under 8.5 · Ganador Set 1 · ATP/WTA/Challenger")
+    print(f"║ {tw(t1, W-2)} ║")
+    print(f"║ {tw(t2, W-2)} ║")
+    print(f"└{line('═')}┘")
+    print()
+
+def surf_label(s: str) -> str:
+    col = SURF_COLOR.get(s, dim)
+    labels = {"hard":"HARD","clay":"CLAY","grass":"GRASS","indoor":"INDOOR"}
+    return col(labels.get(s, s.upper()))
+
+def print_stats(matches: list, api: API, elapsed: float, n_torneos: int):
+    tops    = sum(1 for m in matches if m["nivel"] == "TOP")
+    buenas  = sum(1 for m in matches if m["nivel"] == "BUENA")
+    posible = sum(1 for m in matches if m["nivel"] == "POSIBLE")
+    total   = len(matches)
+    now     = datetime.now().strftime("%H:%M:%S")
+
+    box_top()
+    box_row(bold(wht("RESUMEN  ")) + dim(f"Actualizado {now}"))
+    box_div()
+    box_row(f"  Torneos activos  {cyn(str(n_torneos)):<20} Partidos  {cyn(str(total))}")
+    box_row(f"  🔥 TOP PICKS     {red(str(tops)):<20} ✅ Probables  {grn(str(buenas))}")
+    box_row(f"  🟡 Posibles      {ylw(str(posible)):<20} API left  {dim(str(api.remaining))}")
+    box_row(f"  ⏱  {elapsed:.1f}s  ·  requests usadas: {api.used}")
+    box_bot()
+    print()
+
+def print_match(m: dict, i: int):
+    niv    = m["nivel"]
+    col    = NIVEL_COLOR.get(niv, dim)
+    surf   = m["superficie"]
+
+    # ── Encabezado del torneo ──────────────────────
+    if i == 0 or True:   # siempre mostrar torneo
+        torneo_str = cyn(m["torneo"][:38]) + "  " + surf_label(surf)
+        print(f"\n {torneo_str}")
+        print(f" {dim(line('─'))}")
+
+    # ── Caja del partido ───────────────────────────
+    box_top()
+
+    # Jugadores + cuotas
+    ja = bold(wht(m["jugador_a"][:20]))
+    jb = bold(wht(m["jugador_b"][:20]))
+    ca = ylw(f"{m['cuota_a']:.2f}")
+    cb = ylw(f"{m['cuota_b']:.2f}")
+    box_row(f"{tw(ja,22)} {ca}   {dim('vs')}   {cb} {jb}")
+
+    # Probabilidades limpias
+    pa_str = dim(f"{m['prob_a']:.0f}%")
+    pb_str = dim(f"{m['prob_b']:.0f}%")
+    box_row(f"  {pa_str:<26}{dim(f'{m[chr(112)+chr(114)+chr(111)+chr(98)+chr(95)+chr(98)]:.0f}%')}")
+
+    # Fecha y hora
+    box_row(f"  📅 {m['fecha']}   🕐 {m['hora']} (Colombia)   🏦 {m['casas']} casas")
+
+    box_div()
+
+    # ── Over / Under ───────────────────────────────
+    pred_ou = m["pred_ou"]
+    ev_ou   = m["ev_over"]
+    p_over  = m["prob_over"]
+    ou_color = grn if pred_ou == "OVER" else ylw
+    niv_tag  = col(f" {niv} ")
+
+    barra = bar(m["paridad"])
+    par_str = f"Paridad {barra} {cyn(str(m['paridad']))}"
+
+    box_row(par_str)
+    box_row(
+        f"  SET 1 O/U 8.5  →  {ou_color(bold(pred_ou))}  "
+        f"{dim(f'P:{p_over}%')}  EV {ev_str(ev_ou)}  {niv_tag}"
+    )
+
+    # ── Ganador Set 1 ──────────────────────────────
+    fav    = m["fav_s1"]
+    ev_g1  = m["ev_fav_s1"]
+    p_fav  = m["prob_a_s1"] if fav == m["jugador_a"] else m["prob_b_s1"]
+    fav_short = fav.split()[-1][:14]   # apellido
+
+    box_row(
+        f"  SET 1 GANADOR  →  {bold(wht(fav_short))}  "
+        f"{dim(f'P:{p_fav:.0f}%')}  EV {ev_str(ev_g1)}"
+    )
+
+    box_bot()
+
+def print_empty():
+    print()
+    box_top()
+    box_row(ylw("  ⚠️  Sin partidos con cuotas disponibles ahora."))
+    box_row(dim("     Puede que no haya torneos activos en este momento."))
+    box_row(dim("     Intenta más tarde o revisa tu API key."))
+    box_bot()
+
+def print_loading(n_torneos: int):
+    sys.stdout.write(
+        f"\r  {dim('Analizando')} {cyn(str(n_torneos))} "
+        f"{dim('torneos en paralelo...')}"
+    )
+    sys.stdout.flush()
+
+# ══════════════════════════════════════════════════
+#  PIPELINE PRINCIPAL
+# ══════════════════════════════════════════════════
+
+def run(solo_top: bool = False):
+    print_banner()
+
+    if not API_KEY or API_KEY == "TU_API_KEY_AQUI":
+        print(red("❌ Falta la API Key."))
+        print(dim("   Edita el archivo .env y agrega:"))
+        print(dim("   ODDS_API_KEY=tu_key_aqui"))
+        sys.exit(1)
+
+    api = API()
+
+    # Obtener lista de torneos
+    t0 = time.time()
+    sys.stdout.write(dim("  Buscando torneos de tenis activos..."))
+    sys.stdout.flush()
+    sports = api.tennis_sports()
+    sys.stdout.write(f"\r  {grn('✓')} {cyn(str(len(sports)))} torneos encontrados. "
+                     f"Descargando cuotas...\n")
+    sys.stdout.flush()
+
+    if not sports:
+        print(ylw("  ⚠️  No hay torneos activos ahora."))
+        return
+
+    # Recolectar en paralelo
+    all_matches = []
+    lock = threading.Lock()
+
+    def worker(sport):
+        rows = fetch_tournament(api, sport)
+        with lock:
+            all_matches.extend(rows)
+
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futures = {pool.submit(worker, s): s for s in sports}
+        done = 0
+        for f in as_completed(futures):
+            done += 1
+            sys.stdout.write(
+                f"\r  {grn('●')} {done}/{len(sports)} torneos procesados   "
+            )
+            sys.stdout.flush()
+
+    print()
+
+    # Ordenar
+    orden = {"TOP":0,"BUENA":1,"POSIBLE":2,"NEUTRO":3,"RIESGO":4}
+    all_matches.sort(key=lambda m: (
+        orden.get(m["nivel"], 3),
+        -m["ev_over"],
+        m["timestamp"],
+    ))
+
+    # Corregir prob_b (bug tipográfico en fetch)
+    for m in all_matches:
+        ca, cb = m["cuota_a"], m["cuota_b"]
+        pa, pb = remove_vig(ca, cb)
+        m["prob_a"] = round(pa * 100, 1)
+        m["prob_b"] = round(pb * 100, 1)
+
+    if solo_top:
+        all_matches = [m for m in all_matches if m["nivel"] in ("TOP","BUENA")]
+
+    elapsed = round(time.time() - t0, 1)
+
+    # Imprimir
+    print_stats(all_matches, api, elapsed, len(sports))
+
+    if not all_matches:
+        print_empty()
+        return
+
+    for i, m in enumerate(all_matches):
+        print_match(m, i)
+
+    print()
+    print(dim(f"  {len(all_matches)} partidos analizados · "
+              f"{api.remaining} requests restantes · "
+              f"Hora Col: {datetime.now(COL_TZ).strftime('%H:%M')}"))
+    print()
+
+# ══════════════════════════════════════════════════
+#  ENTRADA
+# ══════════════════════════════════════════════════
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="COFLAS PRO v3.0 — Predicciones de tenis en terminal"
+    )
+    parser.add_argument("--loop",  type=int, default=0,
+                        help="Repetir cada N minutos (ej: --loop 30)")
+    parser.add_argument("--top",   action="store_true",
+                        help="Mostrar solo TOP PICKS y probables")
+    parser.add_argument("--ayuda", action="store_true",
+                        help="Mostrar ayuda")
+    args = parser.parse_args()
+
+    if args.ayuda:
+        print(__doc__)
+        sys.exit(0)
+
+    if args.loop > 0:
+        while True:
+            try:
+                run(solo_top=args.top)
+            except KeyboardInterrupt:
+                print(f"\n{dim('  Saliendo...')}")
+                sys.exit(0)
+            except Exception as e:
+                print(red(f"  Error: {e}"))
+
+            print(dim(f"  ⏳ Próxima actualización en {args.loop} min. Ctrl+C para salir.\n"))
+            try:
+                time.sleep(args.loop * 60)
+            except KeyboardInterrupt:
+                print(f"\n{dim('  Saliendo...')}")
+                sys.exit(0)
+    else:
+        try:
+            run(solo_top=args.top)
+        except KeyboardInterrupt:
+            print(f"\n{dim('  Saliendo...')}")
+            sys.exit(0)
+
+if __name__ == "__main__":
+    main()
+
+

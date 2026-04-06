@@ -1,0 +1,5 @@
+torneo,jugador_a,jugador_b,cuota_a,cuota_b,prob_a,prob_b,superficie,casas,fecha,hora,timestamp,paridad,prob_over,ev_over,pred_ou,prob_a_s1,prob_b_s1,fav_s1,ev_fav_s1,nivel
+WTA Charleston Open,Iva Jović,Anna Kalinskaya,2.08,1.9,47.7,52.3,hard,49,Vie 3 Abr,06:00 PM,2026-04-03T18:00:00Z,91.3,67.9,14.1,OVER,48.0,52.0,Anna Kalinskaya,6.0,TOP
+WTA Charleston Open,Madison Keys,Belinda Bencic,2.16,1.84,46.0,54.0,hard,50,Vie 3 Abr,04:30 PM,2026-04-03T16:30:00Z,85.2,66.2,11.9,OVER,46.5,53.5,Belinda Bencic,6.0,TOP
+WTA Charleston Open,McCartney Kessler,Yuliia Starodubtseva,1.78,2.25,55.8,44.2,hard,49,Vie 3 Abr,10:00 PM,2026-04-03T22:00:00Z,79.1,64.5,9.8,OVER,55.1,44.9,McCartney Kessler,6.0,BUENA
+WTA Charleston Open,Jessica Pegula,Diana Shnaider,1.36,3.85,73.9,26.1,hard,50,Vie 3 Abr,03:00 PM,2026-04-03T15:00:00Z,35.3,52.5,-6.5,OVER,71.0,29.0,Jessica Pegula,6.0,RIESGO

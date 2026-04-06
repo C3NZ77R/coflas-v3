@@ -1,0 +1,151 @@
+COFLAS PRO v3.0
+Chuleta rapida de comandos
+
+1. COMANDOS BASICOS
+
+Analisis normal con cuotas:
+  python coflas.py
+
+Modo SofaScore:
+  python coflas.py --sofa
+
+Mostrar solo TOP y BUENA:
+  python coflas.py --top
+
+Buscar jugador:
+  python coflas.py --buscar navone
+
+Repetir cada 15 minutos:
+  python coflas.py --loop 15
+
+
+2. COMANDOS RECOMENDADOS
+
+Cobertura amplia de tenis:
+  python coflas.py --sofa --sofa-days 1
+
+Cobertura amplia + picks fuertes:
+  python coflas.py --sofa --sofa-days 1 --top
+
+Live rapido:
+  python coflas.py --sofa --sofa-days 0 --top --sofa-no-history
+
+Buscar jugador en SofaScore:
+  python coflas.py --sofa --sofa-days 1 --buscar navone
+
+Buscar jugador en modo odds:
+  python coflas.py --provider odds --buscar kalinskaya
+
+
+3. EXPORTES
+
+Exportar JSON:
+  python coflas.py --sofa --json-out salida.json
+
+Exportar CSV:
+  python coflas.py --sofa --csv-out salida.csv
+
+Exportar ambos:
+  python coflas.py --sofa --json-out salida.json --csv-out salida.csv
+
+
+4. MODO ODDS
+
+Forzar modo odds:
+  python coflas.py --provider odds
+
+Modo odds solo TOP:
+  python coflas.py --provider odds --top
+
+Incluir futuros/inactivos:
+  python coflas.py --provider odds --include-inactive --force-all-tennis
+
+Intentar endpoint upcoming:
+  python coflas.py --provider odds --scan-upcoming
+
+Cambiar regiones:
+  python coflas.py --provider odds --regions us,eu,uk,au
+
+
+5. MODO SOFA
+
+Modo sofa completo:
+  python coflas.py --sofa --sofa-days 1
+
+Sin live:
+  python coflas.py --sofa --sofa-no-live
+
+Incluir dobles:
+  python coflas.py --sofa --sofa-include-doubles
+
+Incluir terminados:
+  python coflas.py --sofa --sofa-include-finished
+
+Modo rapido sin historial:
+  python coflas.py --sofa --sofa-no-history
+
+Sin cache:
+  python coflas.py --sofa --sofa-no-cache
+
+
+6. AJUSTES UTILES
+
+Sin colores:
+  python coflas.py --no-color
+
+Mas ancho:
+  python coflas.py --width 100
+
+Debug:
+  python coflas.py --debug
+
+Cambiar zona horaria:
+  python coflas.py --tz America/Bogota
+
+Cambiar workers:
+  python coflas.py --max-workers 10
+
+Cambiar timeout:
+  python coflas.py --timeout 20
+
+
+7. CACHE SOFASCORE
+
+Cambiar TTL del cache:
+  python coflas.py --sofa --sofa-cache-ttl-hours 6
+
+Cambiar ruta del cache:
+  python coflas.py --sofa --sofa-cache-file otro_cache.json
+
+
+8. INSTALACION
+
+Instalar dependencias:
+  pip install -r requirements.txt
+
+Si quieres soporte completo de timezones:
+  pip install tzdata
+
+
+9. NOTAS RAPIDAS
+
+- El modo odds necesita ODDS_API_KEY en .env.
+- El modo sofa da mucha mas cobertura.
+- --buscar funciona sin distinguir mayusculas ni tildes.
+- El bot de Telegram se arranca con:
+
+  python telegram_bot.py
+
+- Comandos base del bot:
+
+  /sofa
+  /odds
+  /top
+  /buscar navone
+  /live
+  /future
+  /run --sofa --top --buscar navone
+
+- Para uso diario, el comando mas util es:
+
+  python coflas.py --sofa --sofa-days 1 --top

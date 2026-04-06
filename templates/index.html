@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>COFLAS Signal Board</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    >
+    <link rel="stylesheet" href="static/style.css">
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <div class="brand-block">
+          <p class="eyebrow">COFLAS PRO v3</p>
+          <h1>Signal board para tenis</h1>
+          <p class="hero-text">
+            Scanner operativo para picks de ganador probable y Over / Under 8.5 del primer set,
+            con lectura rápida para partidos live y próximos.
+          </p>
+          <div class="hero-chips" aria-label="Cobertura principal">
+            <span class="chip">Live + upcoming</span>
+            <span class="chip">SofaScore / Odds</span>
+            <span class="chip">Recarga continua</span>
+          </div>
+        </div>
+
+        <div class="topbar-panel">
+          <div class="hero-metric">
+            <span class="metric-label">Proveedor recomendado</span>
+            <strong>SofaScore</strong>
+            <span class="metric-note">Mejor cobertura para scouting rápido y seguimiento live.</span>
+          </div>
+          <div class="hero-metric">
+            <span class="metric-label">Orden sugerido</span>
+            <strong>Calidad primero</strong>
+            <span class="metric-note">Prioriza TOP, BUENA, estado del partido y señales más útiles.</span>
+          </div>
+        </div>
+      </header>
+
+      <section class="control-panel">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker">Control</p>
+            <h2>Filtros operativos</h2>
+          </div>
+          <p id="provider-help" class="section-note">
+            SofaScore habilita live, dobles e historial. Úsalo para rastreo continuo.
+          </p>
+        </div>
+
+        <form id="filters" class="filters" aria-describedby="provider-help">
+          <div class="filters-grid">
+            <label class="field">
+              <span>Proveedor</span>
+              <select id="provider" name="provider">
+                <option value="sofa" selected>SofaScore</option>
+                <option value="odds">The Odds API</option>
+              </select>
+            </label>
+
+            <label class="field field-search">
+              <span>Jugador</span>
+              <input id="q" name="q" type="text" placeholder="Navone, Kalinskaya, Molcan...">
+            </label>
+
+            <label class="field">
+              <span>Días</span>
+              <input id="days" name="days" type="number" min="0" max="7" value="1">
+            </label>
+
+            <label class="field">
+              <span>Límite</span>
+              <input id="limit" name="limit" type="number" min="10" max="500" value="120">
+            </label>
+
+            <label class="field">
+              <span>Orden</span>
+              <select id="sort_by" name="sort_by">
+                <option value="quality" selected>Calidad</option>
+                <option value="ev_over">EV over</option>
+                <option value="prob_over">Prob. over</option>
+                <option value="winner_prob">Prob. ganador</option>
+                <option value="start_time">Hora de inicio</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="preset-row" aria-label="Presets rápidos">
+            <button class="chip-button" type="button" data-preset="top_live">TOP live</button>
+            <button class="chip-button" type="button" data-preset="upcoming">Próximas 48h</button>
+            <button class="chip-button" type="button" data-preset="high_ev">Mayor EV</button>
+            <button class="chip-button" type="button" data-preset="odds_scan">Scan Odds</button>
+            <button class="chip-button" type="button" data-preset="reset">Reset</button>
+          </div>
+
+          <div class="toggle-row">
+            <label class="toggle">
+            <input id="top" name="top" type="checkbox" checked>
+              <span>Solo TOP/BUENA</span>
+            </label>
+            <label class="toggle">
+              <input id="live_only" name="live_only" type="checkbox">
+              <span>Solo live</span>
+            </label>
+            <label class="toggle">
+              <input id="future_only" name="future_only" type="checkbox">
+              <span>Solo futuros</span>
+            </label>
+            <label class="toggle">
+              <input id="include_doubles" name="include_doubles" type="checkbox">
+              <span>Incluir dobles</span>
+            </label>
+            <label class="toggle">
+              <input id="no_history" name="no_history" type="checkbox">
+              <span>Modo rápido</span>
+            </label>
+          </div>
+
+          <div class="action-row">
+            <div class="primary-actions">
+              <button class="button-primary" type="submit">Analizar</button>
+              <button class="button-secondary" id="refresh" type="button">Refrescar</button>
+            </div>
+
+            <label class="field inline-field">
+              <span>Auto-refresh</span>
+              <select id="autorefresh">
+                <option value="0">Off</option>
+                <option value="30">30s</option>
+                <option value="60">60s</option>
+                <option value="180">3m</option>
+              </select>
+            </label>
+          </div>
+        </form>
+      </section>
+
+      <section class="summary-strip" aria-labelledby="headline">
+        <div class="summary-head">
+          <div>
+            <p class="section-kicker">Estado</p>
+            <h2 id="headline">Listo para analizar</h2>
+            <p id="result-meta" class="summary-copy">Ajusta filtros y ejecuta una consulta.</p>
+          </div>
+          <div class="status-box" id="status-box" role="status" aria-live="polite" aria-atomic="true">
+            <span class="status-label">Servicio</span>
+            <strong id="status-text">Esperando consulta</strong>
+            <span id="status-meta">Sin datos todavía</span>
+          </div>
+        </div>
+        <div class="stats-grid" id="stats-grid" aria-live="polite"></div>
+      </section>
+
+      <section class="results-section" id="results-section">
+        <div class="results-toolbar">
+          <div class="results-head">
+            <p class="section-kicker">Resultados</p>
+            <h2>Partidos priorizados</h2>
+          </div>
+
+          <div class="view-switch" role="group" aria-label="Modo de vista">
+            <button class="view-button is-active" type="button" data-view="cards">Cards</button>
+            <button class="view-button" type="button" data-view="compact">Compacta</button>
+            <button class="view-button" type="button" data-view="table">Tabla</button>
+          </div>
+        </div>
+
+        <div id="error-box" class="error-box hidden" role="alert"></div>
+        <div id="results" class="results-grid" aria-live="polite" aria-busy="false"></div>
+        <div id="results-table-wrap" class="results-table-wrap hidden" aria-live="polite" aria-busy="false">
+          <table class="results-table">
+            <thead>
+              <tr>
+                <th scope="col">Estado</th>
+                <th scope="col">Inicio</th>
+                <th scope="col">Partido</th>
+                <th scope="col">Torneo</th>
+                <th scope="col">Nivel</th>
+                <th scope="col">Ganador</th>
+                <th scope="col">Set 1 O/U</th>
+                <th scope="col">EV over</th>
+                <th scope="col">Paridad</th>
+                <th scope="col">Contexto</th>
+              </tr>
+            </thead>
+            <tbody id="results-table-body"></tbody>
+          </table>
+        </div>
+        <div id="empty" class="empty-state hidden">
+          <h3>Sin resultados</h3>
+          <p>No hubo partidos que cumplieran los filtros actuales.</p>
+        </div>
+      </section>
+    </div>
+
+    <template id="match-template">
+      <article class="match-card">
+        <div class="card-primary">
+          <div class="card-top">
+            <div>
+              <p class="card-tournament"></p>
+              <h3 class="card-players"></h3>
+            </div>
+            <div class="badge-stack">
+              <span class="status-badge"></span>
+              <span class="surface-badge"></span>
+              <span class="level-badge"></span>
+            </div>
+          </div>
+
+          <div class="card-meta"></div>
+        </div>
+
+        <div class="pick-grid">
+          <div class="pick-box winner-box">
+            <span class="pick-label">Ganador probable</span>
+            <strong class="winner-name"></strong>
+            <span class="winner-prob"></span>
+          </div>
+          <div class="pick-box total-box">
+            <span class="pick-label">Set 1 O/U 8.5</span>
+            <strong class="ou-pick"></strong>
+            <span class="ou-prob"></span>
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <div class="detail-item">
+            <span class="detail-label">Paridad</span>
+            <strong class="detail-paridad"></strong>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label">EV over</span>
+            <strong class="detail-ev"></strong>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label detail-history-label">Historial</span>
+            <strong class="detail-history"></strong>
+          </div>
+          <div class="detail-item">
+            <span class="detail-label detail-fs-label">Primer set avg</span>
+            <strong class="detail-fs"></strong>
+          </div>
+        </div>
+      </article>
+    </template>
+
+    <script src="static/app.js" defer></script>
+  </body>
+</html>
